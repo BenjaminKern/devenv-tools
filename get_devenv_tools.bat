@@ -7,16 +7,16 @@ if "%~1"=="" (
 )
 set "DESTDIR=%~1"
 
-set "MINGIT_VERSION=2.56.0.windows.4"
-set "MINGIT_ASSET_VERSION=2.56.0.4"
-set "CLINK_VERSION=1.9.35"
-set "CLINK_HASH=fa48d0"
+set "MINGIT_VERSION=2.56.1.windows.2"
+set "MINGIT_ASSET_VERSION=2.56.1.2"
+set "CLINK_VERSION=1.9.38"
+set "CLINK_HASH=b2497f"
 set "ZIG_VERSION=0.17.1"
-set "HADOLINT_VERSION=v2.15.1"
-set "PI_AGENT_VERSION=v1.5.0"
-set "BUN_VERSION=v1.4.4"
-set "OPENSPEC_VERSION=1.16.1"
-set "DEVCONTAINER_CLI_VERSION=0.90.0"
+set "HADOLINT_VERSION=v2.17.0"
+set "PI_AGENT_VERSION=v1.12.0"
+set "BUN_VERSION=v1.5.0"
+set "OPENSPEC_VERSION=2.4.2"
+set "DEVCONTAINER_CLI_VERSION=0.93.0"
 set "PRECOMMIT_VERSION=4.7.0"
 
 where curl >nul 2>&1 || (
@@ -52,7 +52,6 @@ tar xf "%TEMP%\mingit.zip" -C "%DESTDIR%\mingit" || goto :error
 del "%TEMP%\mingit.zip"
 
 if not exist "%DESTDIR%\busybox" mkdir "%DESTDIR%\busybox"
-copy /y %DESTDIR%\mingit\mingw64\bin\busybox.exe "%DESTDIR%\busybox\" || goto :error
 
 if not exist "%DESTDIR%\clink" mkdir "%DESTDIR%\clink"
 echo Downloading clink...
@@ -111,7 +110,7 @@ for %%C in (%CMDLIST%) do (
     (
         echo @echo off
         echo setlocal
-        echo %%~dp0\busybox.exe %%~n0 %%*
+        echo busybox.exe %%~n0 %%*
     ) > "%DESTDIR%\busybox\%%C.bat"
 )
 

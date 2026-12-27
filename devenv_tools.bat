@@ -26,7 +26,7 @@ goto :eof
 
 :clink
 rem Prepend custom tools to PATH
-set PATH=%BASE%bin;%BASE%pi;%BASE%nvim-win64\bin;%BASE%mingit\cmd;%BASE%clink;%BASE%busybox;%BASE%zig;%PATH%
+set PATH=%BASE%bin;%BASE%pi;%BASE%nvim-win64\bin;%BASE%mingit\cmd;%BASE%clink;%BASE%busybox;%BASE%mingit ucrt64\bin;%BASE%zig;%PATH%
 set "CLINK_PATH=%BASE%clink\scripts"
 
 rem Git config

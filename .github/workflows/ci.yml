@@ -55,7 +55,7 @@ jobs:
           git tag latest
           git push origin latest
       - name: Create latest release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: latest
           name: Latest Development Build
@@ -127,7 +127,7 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE"/devenv/{bin,lib,licenses}
           mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{yq,dive,actionlint,age,shfmt,fzf,buildifier,buildozer,bazelisk,vhs,oh-my-posh,neovim,llvm,lldb,gontlm-proxy,bottom}
-          mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{clang-tools-extra,dust,fd,rg,uv,ruff,hyperfine,bat,sd,lsd,zoxide,delta,watchexec,stylua,hexyl,typos,just,difftastic,tokei,zmx,herdr}
+          mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{clang-tools-extra,dust,fd,rg,uv,ruff,hyperfine,bat,sd,lsd,zoxide,delta,watchexec,stylua,hexyl,typos,just,difftastic,tokei,zmx}
           cp {devenv_tools.bash,devenv_tools.zsh,devenv_tools.bat} "$GITHUB_WORKSPACE"/devenv
           curl -Ls https://raw.githubusercontent.com/ClementTsang/bottom/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/bottom/LICENSE
           curl -Ls https://raw.githubusercontent.com/bdwyertech/gontlm-proxy/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/gontlm-proxy/LICENSE
@@ -174,8 +174,7 @@ jobs:
           curl -Ls https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/tokei/LICENCE-MIT
           curl -Ls https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/tokei/LICENCE-APACHE
           curl -Ls https://raw.githubusercontent.com/neurosnap/zmx/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/zmx/LICENSE
-          curl -Ls https://raw.githubusercontent.com/herdrdev/herdr/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/herdr/LICENSE
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ !matrix.image }}
         with:
           go-version: stable
@@ -206,7 +205,7 @@ jobs:
           git clone --depth 1 https://github.com/neovim/neovim.git neovim-src
           git clone --depth 1 https://github.com/bdwyertech/gontlm-proxy.git gontlm-proxy-src
           git clone --depth 1 https://github.com/Kitware/CMake.git cmake-src
-          git clone --branch llvmorg-23.1.5 --depth 1 https://github.com/llvm/llvm-project.git llvm-src
+          git clone --branch llvmorg-23.1.8 --depth 1 https://github.com/llvm/llvm-project.git llvm-src
       - name: Build oh-my-posh
         if: ${{ matrix.os != 'windows-2022' }}
         run: |
@@ -229,6 +228,16 @@ jobs:
         if: ${{ matrix.os == 'windows-2022' }}
         run: |
           .github/scripts/env.ps1
+      # Neovim origin/HEAD builds bundled libghostty-vt with Zig.
+      # Keep the version in sync with minimum_zig_version in build.zig.zon.
+      - name: Install Zig
+        uses: xyzzylabs/setup-zig@4bad1a72fe291648b03d4c09da3647ebd408641c # v1.0.9
+        with:
+          version: 0.17.1
+      - name: Verify Zig
+        shell: bash
+        run: |
+          test "$(zig version)" = "0.17.1"
       - name: Build neovim
         run: |
           cmake -S neovim-src/cmake.deps -B neovim-src/.deps -DCMAKE_BUILD_TYPE=Release ${{ matrix.nvim_build_options }}
@@ -251,41 +260,9 @@ jobs:
           echo "RUSTFLAGS=-Clink-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
-      # herdr vendors libghostty-vt, and its build.zig requires zig 0.16.x exactly:
-      # vendor/libghostty-vt/src/build/zig.zig compares major and minor for equality,
-      # so 0.17.x fails to compile. Install 0.16.0 on every platform, including the
-      # linux containers, because the ci-images image ships 0.17.0 at /usr/local/zig.
-      - name: Install Zig
-        uses: xyzzylabs/setup-zig@2082e552e19803253444ed0f0124948d16e9a926 # v1.0.6
-        with:
-          version: 0.16.0
-      # Fail here rather than deep inside `cargo install herdr`, and pin the exact
-      # binary so the image's /usr/local/zig can never win the PATH lookup: herdr's
-      # crates/ghostty-vt/build.rs honours $ZIG and only falls back to `zig`.
-      - name: Verify Zig
-        if: ${{ matrix.os != 'windows-2022' }}
-        shell: bash
-        run: |
-          zig version
-          case "$(zig version)" in
-            0.16.*) ;;
-            *) echo "expected zig 0.16.x, got $(zig version) ($(command -v zig))"; exit 1 ;;
-          esac
-          echo "ZIG=$(command -v zig)" >> "$GITHUB_ENV"
-      # Needs pwsh, not bash: under git bash `command -v zig` yields an MSYS path
-      # (/d/a/_temp/.../zig) that Rust's Command::new cannot spawn, which made the
-      # ghostty-vt build script die with "zig executable not found".
-      - name: Verify Zig (Windows)
-        if: ${{ matrix.os == 'windows-2022' }}
-        shell: pwsh
-        run: |
-          zig version
-          if ((zig version) -notlike "0.16.*") { throw "expected zig 0.16.x, got $(zig version)" }
-          "ZIG=$((Get-Command zig).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Rust tools
         run: |
           echo "$RUSTFLAGS"
-          cargo install herdr --git https://github.com/herdrdev/herdr --tag v0.9.5
           cargo install lsd
           cargo install bottom
           cargo install du-dust
@@ -307,7 +284,7 @@ jobs:
       - name: Add rust tools
         shell: bash
         run: |
-          cp ${{ matrix.cargo_tool_prefix }}/bin/{dust,fd,rg,uv,uvx,hyperfine,bat,sd,lsd,zoxide,delta,stylua,hexyl,typos,btm,just,difft,tokei,herdr}${{ matrix.extension }} "$GITHUB_WORKSPACE"/devenv/bin
+          cp ${{ matrix.cargo_tool_prefix }}/bin/{dust,fd,rg,uv,uvx,hyperfine,bat,sd,lsd,zoxide,delta,stylua,hexyl,typos,btm,just,difft,tokei}${{ matrix.extension }} "$GITHUB_WORKSPACE"/devenv/bin
       - name: Add ruff
         if: ${{ matrix.os != 'windows-2022' }}
         shell: bash
