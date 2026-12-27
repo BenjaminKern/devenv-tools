@@ -1,81 +1,54 @@
 name: CI
+# Manual trigger only (maintainer decision): lint, build, smoke, and release
+# all run on workflow_dispatch. Versions live in tools.env.
 on:
   workflow_dispatch:
-    inputs:
-      force_release:
-        description: Force create release (will update "latest" tag)
-        required: false
-        default: "true"
-        type: boolean
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
   all:
     if: always()
     name: all-jobs
     runs-on: ubuntu-latest
     needs:
+      - lint
       - build
+      - smoke
       - release
     steps:
       - run: jq --exit-status 'all(.result == "success")' <<< '${{ toJson(needs) }}'
-  release:
+  lint:
+    name: lint
     runs-on: ubuntu-latest
-    needs:
-      - build
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # Need full history to work with tags
-      - name: Fetch artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: artifact-*
-          merge-multiple: true
-      - name: Delete existing latest release
-        continue-on-error: true
+      - name: Load tool manifest
+        run: grep -E '^[A-Z0-9_]+=' tools.env >> "$GITHUB_ENV"
+      - name: Install lint tools
         run: |
-          # Delete the existing release first (GitHub CLI will handle if it doesn't exist)
-          gh release delete latest --yes || echo "No existing latest release to delete"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Update latest tag
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Delete existing latest tag if it exists
-          if git tag -l "latest" | grep -q "latest"; then
-            echo "Deleting existing latest tag..."
-            git tag -d latest
-            git push origin :refs/tags/latest || true
-          fi
-
-          # Create new latest tag pointing to current commit
-          git tag latest
-          git push origin latest
-      - name: Create latest release
-        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
-        with:
-          tag_name: latest
-          name: Latest Development Build
-          body: |
-            This is the latest development build, automatically generated from the main branch.
-
-            **Build Information:**
-            - Commit: ${{ github.sha }}
-            - Branch: ${{ github.ref_name }}
-            - Workflow Run: ${{ github.run_number }}
-            - Triggered by: @${{ github.actor }}
-          files: |
-            *.zip
-            *.tar.xz
-          draft: false
-          prerelease: false
-          generate_release_notes: false
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck zsh
+          curl -fsSL --retry 3 -o /usr/local/bin/shfmt \
+            "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
+          chmod +x /usr/local/bin/shfmt
+          curl -fsSL --retry 3 -o /tmp/actionlint.tar.xz \
+            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.xz"
+          tar xfJ /tmp/actionlint.tar.xz -C /tmp actionlint
+          mv /tmp/actionlint /usr/local/bin/actionlint
+      - name: bash -n
+        run: bash -n get_devenv_tools.sh posix/build_git.sh posix/serve_llama.sh devenv_tools.bash devenv_tools_common.sh
+      - name: zsh -n
+        run: zsh -n devenv_tools.zsh devenv_tools_common.sh
+      - name: shellcheck
+        run: shellcheck -x get_devenv_tools.sh posix/build_git.sh posix/serve_llama.sh devenv_tools.bash devenv_tools_common.sh
+      - name: shfmt check
+        run: shfmt -i 2 -d get_devenv_tools.sh posix/build_git.sh posix/serve_llama.sh devenv_tools.bash devenv_tools_common.sh devenv_tools.zsh
+      - name: actionlint
+        run: actionlint .github/workflows/ci.yml
   build:
     strategy:
       matrix:
@@ -86,7 +59,8 @@ jobs:
           - windows-2022
         include:
           - os: ubuntu-latest
-            image: ghcr.io/benjaminkern/ci-images/ubuntu/20.04:main
+            # Digest of ghcr.io/benjaminkern/ci-images/ubuntu/20.04:main (see CI_IMAGE_DIGEST in tools.env)
+            image: ghcr.io/benjaminkern/ci-images/ubuntu/20.04@sha256:e8bdc65be637918c371e231a713e383eada4a426767e4068f64831d42caebb00
             nvim_build_options: -GNinja -DCMAKE_C_COMPILER=clang
             nvim_package_name: nvim-linux-x86_64.tar.gz
             llvm_build_options: -DLLVM_ENABLE_LIBCXX=ON -DLLVM_USE_STATIC_ZSTD=ON -DLLVM_ENABLE_LLD=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_ENABLE_PLUGINS=OFF -DLLVM_STATIC_LINK_CXX_STDLIB=ON
@@ -94,7 +68,7 @@ jobs:
             extension: ""
             cargo_tool_prefix: /usr/local/rust/cargo
           - os: ubuntu-24.04-arm
-            image: ghcr.io/benjaminkern/ci-images/ubuntu/20.04:main
+            image: ghcr.io/benjaminkern/ci-images/ubuntu/20.04@sha256:e8bdc65be637918c371e231a713e383eada4a426767e4068f64831d42caebb00
             nvim_build_options: -GNinja -DCMAKE_C_COMPILER=clang
             nvim_package_name: nvim-linux-arm64.tar.gz
             llvm_build_options: -DLLVM_ENABLE_LIBCXX=ON -DLLVM_USE_STATIC_ZSTD=ON -DLLVM_ENABLE_LLD=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_ENABLE_PLUGINS=OFF -DLLVM_STATIC_LINK_CXX_STDLIB=ON
@@ -120,60 +94,77 @@ jobs:
     runs-on: ${{ matrix.os }}
     container:
       image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Load tool manifest
+        run: grep -E '^[A-Z0-9_]+=' tools.env >> "$GITHUB_ENV"
       - name: Prepare tools folder, and fetch all licenses
-        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE"/devenv/{bin,lib,licenses}
           mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{yq,dive,actionlint,age,shfmt,fzf,buildifier,buildozer,bazelisk,vhs,oh-my-posh,neovim,llvm,lldb,gontlm-proxy,bottom}
           mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{clang-tools-extra,dust,fd,rg,uv,ruff,hyperfine,bat,sd,lsd,zoxide,delta,watchexec,stylua,hexyl,typos,just,difftastic,tokei,zmx}
-          cp {devenv_tools.bash,devenv_tools.zsh,devenv_tools.bat} "$GITHUB_WORKSPACE"/devenv
-          curl -Ls https://raw.githubusercontent.com/ClementTsang/bottom/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/bottom/LICENSE
-          curl -Ls https://raw.githubusercontent.com/bdwyertech/gontlm-proxy/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/gontlm-proxy/LICENSE
-          curl -Ls https://raw.githubusercontent.com/mikefarah/yq/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/yq/LICENSE
-          curl -Ls https://raw.githubusercontent.com/wagoodman/dive/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/dive/LICENSE
-          curl -Ls https://raw.githubusercontent.com/rhysd/actionlint/refs/heads/main/LICENSE.txt -o "$GITHUB_WORKSPACE"/devenv/licenses/actionlint/LICENSE.txt
-          curl -Ls https://raw.githubusercontent.com/FiloSottile/age/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/age/LICENSE
-          curl -Ls https://raw.githubusercontent.com/mvdan/sh/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/shfmt/LICENSE
-          curl -Ls https://raw.githubusercontent.com/junegunn/fzf/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/fzf/LICENSE
-          curl -Ls https://raw.githubusercontent.com/bazelbuild/buildtools/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/buildifier/LICENSE
-          curl -Ls https://raw.githubusercontent.com/bazelbuild/buildtools/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/buildozer/LICENSE
-          curl -Ls https://raw.githubusercontent.com/bazelbuild/bazelisk/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/bazelisk/LICENSE
-          curl -Ls https://raw.githubusercontent.com/charmbracelet/vhs/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/vhs/LICENSE
-          curl -Ls https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/refs/heads/main/COPYING -o "$GITHUB_WORKSPACE"/devenv/licenses/oh-my-posh/COPYING
-          curl -Ls https://raw.githubusercontent.com/neovim/neovim/refs/heads/master/LICENSE.txt -o "$GITHUB_WORKSPACE"/devenv/licenses/neovim/LICENSE.txt
-          curl -Ls https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/LICENSE.TXT -o "$GITHUB_WORKSPACE"/devenv/licenses/llvm/LICENSE.txt
-          curl -Ls https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/lldb/LICENSE.TXT -o "$GITHUB_WORKSPACE"/devenv/licenses/lldb/LICENSE.txt
-          curl -Ls https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/clang-tools-extra/LICENSE.TXT -o "$GITHUB_WORKSPACE"/devenv/licenses/clang-tools-extra/LICENSE.txt
-          curl -Ls https://raw.githubusercontent.com/bootandy/dust/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/dust/LICENSE
-          curl -Ls https://raw.githubusercontent.com/sharkdp/fd/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/fd/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/sharkdp/fd/refs/heads/master/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/fd/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/rg/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/UNLICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/rg/UNLICENSE
-          curl -Ls https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/COPYING -o "$GITHUB_WORKSPACE"/devenv/licenses/rg/COPYING
-          curl -Ls https://raw.githubusercontent.com/astral-sh/uv/refs/heads/main/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/uv/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/astral-sh/uv/refs/heads/main/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/uv/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/astral-sh/ruff/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/ruff/LICENSE
-          curl -Ls https://raw.githubusercontent.com/sharkdp/hyperfine/refs/heads/master/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/hyperfine/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/sharkdp/hyperfine/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/hyperfine/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/bat/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/bat/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/chmln/sd/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/sd/LICENSE
-          curl -Ls https://raw.githubusercontent.com/lsd-rs/lsd/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/lsd/LICENSE
-          curl -Ls https://raw.githubusercontent.com/ajeetdsouza/zoxide/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/zoxide/LICENSE
-          curl -Ls https://raw.githubusercontent.com/dandavison/delta/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/delta/LICENSE
-          curl -Ls https://raw.githubusercontent.com/watchexec/watchexec/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/watchexec/LICENSE
-          curl -Ls https://raw.githubusercontent.com/JohnnyMorganz/StyLua/refs/heads/main/LICENSE.md -o "$GITHUB_WORKSPACE"/devenv/licenses/stylua/LICENSE.md
-          curl -Ls https://raw.githubusercontent.com/sharkdp/hexyl/refs/heads/master/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/hexyl/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/sharkdp/hexyl/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/hexyl/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/crate-ci/typos/refs/heads/master/LICENSE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/typos/LICENSE-APACHE
-          curl -Ls https://raw.githubusercontent.com/crate-ci/typos/refs/heads/master/LICENSE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/typos/LICENSE-MIT
-          curl -Ls https://raw.githubusercontent.com/casey/just/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/just/LICENSE
-          curl -Ls https://raw.githubusercontent.com/Wilfred/difftastic/refs/heads/master/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/difftastic/LICENSE
-          curl -Ls https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-MIT -o "$GITHUB_WORKSPACE"/devenv/licenses/tokei/LICENCE-MIT
-          curl -Ls https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-APACHE -o "$GITHUB_WORKSPACE"/devenv/licenses/tokei/LICENCE-APACHE
-          curl -Ls https://raw.githubusercontent.com/neurosnap/zmx/refs/heads/main/LICENSE -o "$GITHUB_WORKSPACE"/devenv/licenses/zmx/LICENSE
+          mkdir -p "$GITHUB_WORKSPACE"/devenv/licenses/{zig,clink,bun,pi,mingit}
+          cp {devenv_tools.bash,devenv_tools.zsh,devenv_tools_common.sh,devenv_tools.bat,gitconfig} "$GITHUB_WORKSPACE"/devenv
+
+          # License fetches are best effort: warn, but do not fail the build.
+          fetch_license() {
+            curl -fsSL --retry 3 "$1" -o "$GITHUB_WORKSPACE/devenv/licenses/$2" ||
+              echo "warning: failed to fetch license for $2 from $1"
+          }
+          fetch_license https://raw.githubusercontent.com/ClementTsang/bottom/refs/heads/main/LICENSE bottom/LICENSE
+          fetch_license https://raw.githubusercontent.com/bdwyertech/gontlm-proxy/refs/heads/main/LICENSE gontlm-proxy/LICENSE
+          fetch_license https://raw.githubusercontent.com/mikefarah/yq/refs/heads/master/LICENSE yq/LICENSE
+          fetch_license https://raw.githubusercontent.com/wagoodman/dive/refs/heads/main/LICENSE dive/LICENSE
+          fetch_license https://raw.githubusercontent.com/rhysd/actionlint/refs/heads/main/LICENSE.txt actionlint/LICENSE.txt
+          fetch_license https://raw.githubusercontent.com/FiloSottile/age/refs/heads/main/LICENSE age/LICENSE
+          fetch_license https://raw.githubusercontent.com/mvdan/sh/refs/heads/master/LICENSE shfmt/LICENSE
+          fetch_license https://raw.githubusercontent.com/junegunn/fzf/refs/heads/master/LICENSE fzf/LICENSE
+          fetch_license https://raw.githubusercontent.com/bazelbuild/buildtools/refs/heads/main/LICENSE buildifier/LICENSE
+          fetch_license https://raw.githubusercontent.com/bazelbuild/buildtools/refs/heads/main/LICENSE buildozer/LICENSE
+          fetch_license https://raw.githubusercontent.com/bazelbuild/bazelisk/refs/heads/master/LICENSE bazelisk/LICENSE
+          fetch_license https://raw.githubusercontent.com/charmbracelet/vhs/refs/heads/main/LICENSE vhs/LICENSE
+          fetch_license https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/refs/heads/main/COPYING oh-my-posh/COPYING
+          fetch_license https://raw.githubusercontent.com/neovim/neovim/refs/heads/master/LICENSE.txt neovim/LICENSE.txt
+          fetch_license https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/LICENSE.TXT llvm/LICENSE.txt
+          fetch_license https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/lldb/LICENSE.TXT lldb/LICENSE.txt
+          fetch_license https://raw.githubusercontent.com/llvm/llvm-project/refs/heads/main/clang-tools-extra/LICENSE.TXT clang-tools-extra/LICENSE.txt
+          fetch_license https://raw.githubusercontent.com/bootandy/dust/refs/heads/master/LICENSE dust/LICENSE
+          fetch_license https://raw.githubusercontent.com/sharkdp/fd/refs/heads/master/LICENSE-MIT fd/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/sharkdp/fd/refs/heads/master/LICENSE-APACHE fd/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/LICENSE-MIT rg/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/UNLICENSE rg/UNLICENSE
+          fetch_license https://raw.githubusercontent.com/BurntSushi/ripgrep/refs/heads/master/COPYING rg/COPYING
+          fetch_license https://raw.githubusercontent.com/astral-sh/uv/refs/heads/main/LICENSE-APACHE uv/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/astral-sh/uv/refs/heads/main/LICENSE-MIT uv/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/astral-sh/ruff/refs/heads/main/LICENSE ruff/LICENSE
+          fetch_license https://raw.githubusercontent.com/sharkdp/hyperfine/refs/heads/master/LICENSE-APACHE hyperfine/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/sharkdp/hyperfine/refs/heads/master/LICENSE-MIT hyperfine/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-APACHE bat/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-MIT bat/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/chmln/sd/refs/heads/master/LICENSE sd/LICENSE
+          fetch_license https://raw.githubusercontent.com/lsd-rs/lsd/refs/heads/master/LICENSE lsd/LICENSE
+          fetch_license https://raw.githubusercontent.com/ajeetdsouza/zoxide/refs/heads/main/LICENSE zoxide/LICENSE
+          fetch_license https://raw.githubusercontent.com/dandavison/delta/refs/heads/main/LICENSE delta/LICENSE
+          fetch_license https://raw.githubusercontent.com/watchexec/watchexec/refs/heads/main/LICENSE watchexec/LICENSE
+          fetch_license https://raw.githubusercontent.com/JohnnyMorganz/StyLua/refs/heads/main/LICENSE.md stylua/LICENSE.md
+          fetch_license https://raw.githubusercontent.com/sharkdp/hexyl/refs/heads/master/LICENSE-APACHE hexyl/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/sharkdp/hexyl/refs/heads/master/LICENSE-MIT hexyl/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/crate-ci/typos/refs/heads/master/LICENSE-APACHE typos/LICENSE-APACHE
+          fetch_license https://raw.githubusercontent.com/crate-ci/typos/refs/heads/master/LICENSE-MIT typos/LICENSE-MIT
+          fetch_license https://raw.githubusercontent.com/casey/just/refs/heads/master/LICENSE just/LICENSE
+          fetch_license https://raw.githubusercontent.com/Wilfred/difftastic/refs/heads/master/LICENSE difftastic/LICENSE
+          fetch_license https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-MIT tokei/LICENCE-MIT
+          fetch_license https://raw.githubusercontent.com/XAMPPRocky/tokei/refs/heads/master/LICENCE-APACHE tokei/LICENCE-APACHE
+          fetch_license https://raw.githubusercontent.com/neurosnap/zmx/refs/heads/main/LICENSE zmx/LICENSE
+          fetch_license https://raw.githubusercontent.com/zig-lang/zig/refs/heads/master/LICENSE zig/LICENSE
+          fetch_license https://raw.githubusercontent.com/chrisant996/clink/refs/heads/master/LICENSE clink/LICENSE
+          fetch_license https://raw.githubusercontent.com/oven-sh/bun/refs/heads/main/LICENSE.md bun/LICENSE.md
+          fetch_license https://raw.githubusercontent.com/earendil-works/pi/refs/heads/main/LICENSE pi/LICENSE
+          fetch_license https://raw.githubusercontent.com/git-for-windows/git/refs/heads/main/COPYING.GPL-2.0 mingit/COPYING.GPL-2.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ !matrix.image }}
         with:
@@ -184,61 +175,96 @@ jobs:
       - name: Build go tools
         run: |
           echo "$GO_LDFLAGS"
-          go install github.com/mikefarah/yq/v4@latest
-          go install github.com/wagoodman/dive@latest
-          go install github.com/rhysd/actionlint/cmd/actionlint@latest
-          go install filippo.io/age/cmd/...@latest
-          go install mvdan.cc/sh/v3/cmd/shfmt@latest
-          go install github.com/junegunn/fzf@latest
-          go install github.com/bazelbuild/buildtools/buildifier@latest
-          go install github.com/bazelbuild/buildtools/buildozer@latest
-          go install github.com/bazelbuild/bazelisk@latest
-          go install github.com/charmbracelet/vhs@latest
+          go install github.com/mikefarah/yq/v4@"$YQ_VERSION"
+          go install github.com/wagoodman/dive@"$DIVE_VERSION"
+          go install github.com/rhysd/actionlint/cmd/actionlint@"$ACTIONLINT_VERSION"
+          go install filippo.io/age/cmd/...@"$AGE_VERSION"
+          go install mvdan.cc/sh/v3/cmd/shfmt@"$SHFMT_VERSION"
+          go install github.com/junegunn/fzf@"$FZF_VERSION"
+          go install github.com/bazelbuild/buildtools/buildifier@"$BUILDTOOLS_VERSION"
+          go install github.com/bazelbuild/buildtools/buildozer@"$BUILDTOOLS_VERSION"
+          go install github.com/bazelbuild/bazelisk@"$BAZELISK_VERSION"
+          go install github.com/charmbracelet/vhs@"$VHS_VERSION"
       - name: Add go tools
-        shell: bash
         run: |
-          cp "$HOME"/go/bin/{yq,actionlint,age,age-keygen,bazelisk,buildifier,dive,fzf,shfmt,vhs}${{ matrix.extension }} "$GITHUB_WORKSPACE"/devenv/bin
+          cp "$HOME"/go/bin/{yq,actionlint,age,age-keygen,bazelisk,buildifier,dive,fzf,shfmt,vhs}"${{ matrix.extension }}" "$GITHUB_WORKSPACE"/devenv/bin
           ls "$GITHUB_WORKSPACE"/devenv/bin
-      - name: Download sources (oh-my-posh, neovim, llvm)
+      - name: Download sources
         run: |
-          git clone --depth 1 https://github.com/JanDeDobbeleer/oh-my-posh.git
-          git clone --depth 1 https://github.com/neovim/neovim.git neovim-src
-          git clone --depth 1 https://github.com/bdwyertech/gontlm-proxy.git gontlm-proxy-src
-          git clone --depth 1 https://github.com/Kitware/CMake.git cmake-src
-          git clone --branch llvmorg-23.1.8 --depth 1 https://github.com/llvm/llvm-project.git llvm-src
-      - name: Build oh-my-posh
+          bash .github/scripts/clone_rev.sh https://github.com/JanDeDobbeleer/oh-my-posh.git oh-my-posh "$OHMYPOSH_REV"
+          bash .github/scripts/clone_rev.sh https://github.com/neovim/neovim.git neovim-src "$NVIM_REV"
+          bash .github/scripts/clone_rev.sh https://github.com/bdwyertech/gontlm-proxy.git gontlm-proxy-src "$GONTLM_REV"
+          git clone --branch "llvmorg-${LLVM_VERSION}" --depth 1 https://github.com/llvm/llvm-project.git llvm-src
+      - name: Setup ccache
+        # ccache is the only build tool not preinstalled in the ci-images
+        # container (go, cargo, cmake, ninja, clang/lld all come from the image).
         if: ${{ matrix.os != 'windows-2022' }}
         run: |
-          echo $GO_LDFLAGS
+          set -euo pipefail
+          if ! command -v ccache >/dev/null 2>&1; then
+            case "$(uname)" in
+              Linux)
+                SUDO=""
+                if [[ "$(id -u)" -ne 0 ]]; then
+                  SUDO="sudo"
+                fi
+                $SUDO apt-get update
+                $SUDO apt-get install -y --no-install-recommends ccache
+                ;;
+              Darwin) brew install ccache ;;
+            esac
+          fi
+          {
+            echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache"
+            echo "CCACHE_MAXSIZE=3Gi"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "RUSTC_WRAPPER=ccache"
+          } >> "$GITHUB_ENV"
+      - name: Restore ccache
+        if: ${{ matrix.os != 'windows-2022' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ${{ runner.os }}-${{ runner.arch }}-ccache-llvm${{ env.LLVM_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ccache-llvm${{ env.LLVM_VERSION }}-
+      - name: Build go tools (oh-my-posh)
+        if: ${{ matrix.os != 'windows-2022' }}
+        run: |
+          echo "$GO_LDFLAGS"
           cd oh-my-posh/src
-          go build -o $GITHUB_WORKSPACE/devenv/bin/oh-my-posh${{ matrix.extension }}
-      - name: Build oh-my-posh
+          go build -o "$GITHUB_WORKSPACE/devenv/bin/oh-my-posh${{ matrix.extension }}"
+      - name: Build go tools (oh-my-posh)
         if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
         run: |
           echo $env:GO_LDFLAGS
           cd oh-my-posh\src
           go build -o $env:GITHUB_WORKSPACE\devenv\bin\oh-my-posh${{ matrix.extension }}
       - name: Build gontlm-proxy
         if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
         run: |
           echo $env:GO_LDFLAGS
           cd gontlm-proxy-src
           go build -o $env:GITHUB_WORKSPACE\devenv\bin\gontlm-proxy${{ matrix.extension }}
       - name: Prepare windows msvc
         if: ${{ matrix.os == 'windows-2022' }}
-        run: |
-          .github/scripts/env.ps1
+        shell: pwsh
+        run: .\.github\scripts\env.ps1
       # Neovim origin/HEAD builds bundled libghostty-vt with Zig.
-      # Keep the version in sync with minimum_zig_version in build.zig.zon.
+      # Keep ZIG_VERSION in tools.env in sync with minimum_zig_version in build.zig.zon.
       - name: Install Zig
         uses: xyzzylabs/setup-zig@4bad1a72fe291648b03d4c09da3647ebd408641c # v1.0.9
         with:
-          version: 0.17.1
+          version: ${{ env.ZIG_VERSION }}
       - name: Verify Zig
-        shell: bash
         run: |
-          test "$(zig version)" = "0.17.1"
+          test "$(zig version)" = "$ZIG_VERSION"
       - name: Build neovim
+        # nvim_build_options is intentionally word-split into cmake arguments.
+        # shellcheck disable=SC2086
         run: |
           cmake -S neovim-src/cmake.deps -B neovim-src/.deps -DCMAKE_BUILD_TYPE=Release ${{ matrix.nvim_build_options }}
           cmake --build neovim-src/.deps
@@ -246,73 +272,76 @@ jobs:
           cmake --build build-neovim --target package
       - name: Add neovim tools
         if: ${{ matrix.os != 'windows-2022' }}
-        shell: bash
         run: |
-          tar xfz build-neovim/${{ matrix.nvim_package_name }} --strip=1 -C "$GITHUB_WORKSPACE"/devenv
+          tar xfz "build-neovim/${{ matrix.nvim_package_name }}" --strip=1 -C "$GITHUB_WORKSPACE"/devenv
       - name: Add neovim tools
         if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
         run: |
           Expand-Archive -Path build-neovim\${{ matrix.nvim_package_name }} -DestinationPath $env:GITHUB_WORKSPACE\devenv
 
       - name: Prepare rust tools configuration
         if: ${{ matrix.image }}
         run: |
-          echo "RUSTFLAGS=-Clink-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
-          echo "CC=clang" >> "$GITHUB_ENV"
-          echo "CXX=clang++" >> "$GITHUB_ENV"
+          {
+            echo "RUSTFLAGS=-Clink-arg=-fuse-ld=lld"
+            echo "CC=clang"
+            echo "CXX=clang++"
+          } >> "$GITHUB_ENV"
       - name: Rust tools
         run: |
           echo "$RUSTFLAGS"
-          cargo install lsd
-          cargo install bottom
-          cargo install du-dust
-          cargo install fd-find --locked
-          cargo install ripgrep
-          cargo install --git https://github.com/astral-sh/uv uv
-          cargo install --git https://github.com/astral-sh/ruff ruff
-          cargo install hyperfine
-          cargo install bat
-          cargo install sd
-          cargo install zoxide
-          cargo install git-delta
-          cargo install stylua
-          cargo install hexyl
-          cargo install typos-cli
-          cargo install just
-          cargo install difftastic
-          cargo install tokei
+          cargo install lsd@"$LSD_VERSION" --locked
+          cargo install bottom@"$BOTTOM_VERSION" --locked
+          cargo install du-dust@"$DUST_VERSION" --locked
+          cargo install fd-find@"$FD_VERSION" --locked
+          cargo install ripgrep@"$RIPGREP_VERSION" --locked
+          cargo install uv@"$UV_VERSION" --locked
+          cargo install ruff@"$RUFF_VERSION" --locked
+          cargo install hyperfine@"$HYPERFINE_VERSION" --locked
+          cargo install bat@"$BAT_VERSION" --locked
+          cargo install sd@"$SD_VERSION" --locked
+          cargo install zoxide@"$ZOXIDE_VERSION" --locked
+          cargo install git-delta@"$DELTA_VERSION" --locked
+          cargo install stylua@"$STYLUA_VERSION" --locked
+          cargo install hexyl@"$HEXYL_VERSION" --locked
+          cargo install typos-cli@"$TYPOS_VERSION" --locked
+          cargo install just@"$JUST_VERSION" --locked
+          cargo install difftastic@"$DIFFTASTIC_VERSION" --locked
+          cargo install tokei@"$TOKEI_VERSION" --locked
       - name: Add rust tools
-        shell: bash
+        # cargo_tool_prefix and brace expansion are intentional.
+        # shellcheck disable=SC2086
         run: |
-          cp ${{ matrix.cargo_tool_prefix }}/bin/{dust,fd,rg,uv,uvx,hyperfine,bat,sd,lsd,zoxide,delta,stylua,hexyl,typos,btm,just,difft,tokei}${{ matrix.extension }} "$GITHUB_WORKSPACE"/devenv/bin
+          cp ${{ matrix.cargo_tool_prefix }}/bin/{dust,fd,rg,uv,uvx,hyperfine,bat,sd,lsd,zoxide,delta,stylua,hexyl,typos,btm,just,difft,tokei}"${{ matrix.extension }}" "$GITHUB_WORKSPACE"/devenv/bin
       - name: Add ruff
         if: ${{ matrix.os != 'windows-2022' }}
-        shell: bash
         run: |
           cp ${{ matrix.cargo_tool_prefix }}/bin/ruff "$GITHUB_WORKSPACE"/devenv/bin
       - name: Clang tools/lldb configure
+        # llvm_build_options is intentionally word-split into cmake arguments.
+        # shellcheck disable=SC2086
         run: |
-          cmake -Bbuild-clangd -S llvm-src/llvm "-DLLVM_ENABLE_PROJECTS=clang;lldb;clang-tools-extra" -GNinja -DCMAKE_BUILD_TYPE=Release -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LIBXML2=OFF -DLLDB_ENABLE_PYTHON=OFF "-DLLVM_TARGETS_TO_BUILD=X86;AArch64;ARM" ${{ matrix.llvm_build_options }}
+          cmake -Bbuild-clangd -S llvm-src/llvm "-DLLVM_ENABLE_PROJECTS=clang;lldb;clang-tools-extra" -GNinja -DCMAKE_BUILD_TYPE=Release -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LIBXML2=OFF -DLLDB_ENABLE_PYTHON=OFF "-DLLVM_TARGETS_TO_BUILD=X8;AArch64;ARM" ${{ matrix.llvm_build_options }}
       - name: Clang tools/lldb build
         run: |
           cmake --build build-clangd --target clang-tidy clangd clang-format clangd-indexer clang-doc lldb lldb-dap lldb-server
       - name: Add clang tools/lldb
-        shell: bash
         run: |
-          cp build-clangd/bin/{clang-tidy,clangd,clang-format,clangd-indexer,clang-doc,lldb,lldb-dap,lldb-server}${{ matrix.extension }} "$GITHUB_WORKSPACE"/devenv/bin
+          cp build-clangd/bin/{clang-tidy,clangd,clang-format,clangd-indexer,clang-doc,lldb,lldb-dap,lldb-server}"${{ matrix.extension }}" "$GITHUB_WORKSPACE"/devenv/bin
           cp -r build-clangd/lib/clang "$GITHUB_WORKSPACE"/devenv/lib
-      - name: Add clang tools
-        shell: bash
+      - name: Add clang tools (windows dlls)
         if: ${{ matrix.os == 'windows-2022' }}
         run: |
           cp build-clangd/bin/*.dll "$GITHUB_WORKSPACE"/devenv/bin
-      - name: Add clang tools
-        shell: bash
+      - name: Add liblldb
         if: ${{ matrix.os != 'windows-2022' }}
         run: |
           cp build-clangd/lib/liblldb.* "$GITHUB_WORKSPACE"/devenv/lib
+      - name: Save ccache stats
+        if: ${{ matrix.os != 'windows-2022' }}
+        run: ccache --show-stats || true
       - name: Package tools
-        shell: bash
         run: |
           tar cfJ devenv-tools-${{ matrix.suffix }}.tar.xz devenv
       - name: Upload
@@ -320,5 +349,121 @@ jobs:
         with:
           name: artifact-tools-${{ matrix.suffix }}
           path: devenv-tools-${{ matrix.suffix }}.tar.xz
-          retention-days: 1
+          retention-days: 7
+  smoke:
+    name: smoke ${{ matrix.suffix }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: x86_64-linux
+          - os: ubuntu-24.04-arm
+            suffix: aarch64-linux
+          - os: macos-15
+            suffix: aarch64-macos
+          - os: windows-2022
+            suffix: x86_64-windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: artifact-tools-${{ matrix.suffix }}
+      - name: Extract
+        run: tar xf devenv-tools-${{ matrix.suffix }}.tar.xz
+      - name: Bundled config files present
+        run: |
+          test -f devenv/devenv_tools.bash
+          test -f devenv/devenv_tools.zsh
+          test -f devenv/devenv_tools_common.sh
+          test -f devenv/devenv_tools.bat
+          test -f devenv/gitconfig
+      - name: Shell syntax
+        run: |
+          bash -n devenv/devenv_tools.bash devenv/devenv_tools_common.sh
+          if command -v zsh >/dev/null 2>&1; then
+            zsh -n devenv/devenv_tools.zsh devenv/devenv_tools_common.sh
+          else
+            echo "zsh not available on this runner; syntax check skipped"
+          fi
+      - name: Tools run
+        run: |
+          set -euo pipefail
+          ext=""
+          nvim_dir="devenv/bin"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            ext=".exe"
+            # nvim-win64.zip keeps its top-level directory (no --strip).
+            nvim_dir="devenv/nvim-win64/bin"
+          fi
+          "./devenv/bin/rg${ext}" --version | head -n 1
+          "./devenv/bin/fd${ext}" --version | head -n 1
+          "./devenv/bin/clangd${ext}" --version | head -n 1
+          "./${nvim_dir}/nvim${ext}" --version | head -n 1
+  release:
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - smoke
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Need full history to work with tags
+      - name: Fetch artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: artifact-*
+          merge-multiple: true
+      - name: Verify artifacts before touching the release
+        run: |
+          set -euo pipefail
+          count=$(find . -maxdepth 1 -name 'devenv-tools-*.tar.xz' | wc -l)
+          echo "Found $count artifact archives"
+          test "$count" -eq 4
+          for f in devenv-tools-*.tar.xz; do
+            tar tf "$f" > /dev/null
+          done
+      - name: Update latest tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Force-move the tag; the existing release and its assets stay
+          # available until the new ones are uploaded below.
+          git tag -f latest
+          git push -f origin latest
+      - name: Create or update latest release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: latest
+          name: Latest Development Build
+          body: |
+            This is the latest development build, automatically generated from the main branch.
 
+            **Build Information:**
+            - Commit: ${{ github.sha }}
+            - Branch: ${{ github.ref_name }}
+            - Workflow Run: ${{ github.run_number }}
+            - Triggered by: @${{ github.actor }}
+          files: |
+            *.tar.xz
+          allowUpdates: true
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify release assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          assets=$(gh release view latest --json assets --jq '.assets | length')
+          echo "latest release has $assets assets"
+          test "$assets" -ge 4
