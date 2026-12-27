@@ -213,10 +213,15 @@ what shipped.
    apt/sudo there. The unused `cmake-src` clone was removed.
 6. **uv/ruff** now install from crates.io at pinned versions with `--locked`
    instead of `cargo install --git`.
-7. **`gv` fix without `--preview-env`:** that fzf flag does not exist.
-   Verified empirically that fzf computes fields on ANSI-stripped text, so the
-   preview uses `{1}` for the commit hash; file filters are quoted with
-   `printf %q`.
+7. **`gv` fix without `--preview-env`:** that fzf flag does not exist. A
+   worktree cross-check then exposed that `{1}` is wrong for `git lg`:
+   `--graph` glyphs shift the hash (and the index varies per line shape:
+   `*`, `| *`, merge lines). The shipped fix uses the modern fzf field
+   pattern: `--delimiter '^[*|/\\ ]+'` makes field 2 always the commit hash
+   (fields are computed on ANSI-stripped text; verified with real fzf against
+   linear, side-branch, merge, and connector lines in a linked worktree), the
+   preview uses `"{2}"` behind an empty-line guard, and file filters are
+   quoted with `printf %q`.
 8. **`ffe` semantics:** arguments are forwarded as separate words to rg
    (`pattern [path...]`); with no arguments an empty pattern lists everything
    (previous behavior).

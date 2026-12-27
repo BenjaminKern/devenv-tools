@@ -55,11 +55,16 @@ gv() {
     filter=" -- $(printf '%q' "$1")"
   fi
 
-  # fzf computes fields on ANSI-stripped text, so {1} is the bare commit hash.
+  # --graph glyphs precede the hash, so use a delimiter that skips the
+  # leading glyph run: field 2 is then always the commit hash, on linear,
+  # side-branch, and merge lines alike (fzf computes fields on
+  # ANSI-stripped text). Connector lines yield no hash; the guard keeps
+  # their preview quiet.
   git lg "$@" |
     fzf \
       --ansi --no-sort --reverse --tiebreak=index \
-      --preview "git show --color=always --format=fuller {1}$filter | delta --line-numbers --syntax-theme=OneHalfDark" \
+      --delimiter '^[*|/\\ ]+' \
+      --preview "commit=\"{2}\"; if [ -n \"\$commit\" ]; then git show --color=always --format=fuller \"\$commit\"$filter | delta --line-numbers --syntax-theme=OneHalfDark; fi" \
       --bind "alt-j:preview-down,alt-k:preview-up,q:abort" \
       --preview-window=right:60%
 }
