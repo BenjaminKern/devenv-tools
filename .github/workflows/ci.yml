@@ -175,18 +175,16 @@ jobs:
       - name: Build go tools
         run: |
           echo "$GO_LDFLAGS"
-          go install github.com/mikefarah/yq/v4@"$YQ_VERSION"
-          go install github.com/wagoodman/dive@"$DIVE_VERSION"
-          go install github.com/rhysd/actionlint/cmd/actionlint@"$ACTIONLINT_VERSION"
-          go install filippo.io/age/cmd/...@"$AGE_VERSION"
-          go install mvdan.cc/sh/v3/cmd/shfmt@"$SHFMT_VERSION"
-          go install github.com/junegunn/fzf@"$FZF_VERSION"
-          # buildtools' module path carries the major version (github.com/bazelbuild/buildtools/v10)
-          go install github.com/bazelbuild/buildtools/v10/buildifier@"$BUILDTOOLS_VERSION"
-          go install github.com/bazelbuild/buildtools/v10/buildozer@"$BUILDTOOLS_VERSION"
-          go install github.com/bazelbuild/bazelisk@"$BAZELISK_VERSION"
-          # vhs v2 moved its module path to charm.land/vhs/v2
-          go install charm.land/vhs/v2@"$VHS_VERSION"
+          go install github.com/mikefarah/yq/v4@latest
+          go install github.com/wagoodman/dive@latest
+          go install github.com/rhysd/actionlint/cmd/actionlint@latest
+          go install filippo.io/age/cmd/...@latest
+          go install mvdan.cc/sh/v3/cmd/shfmt@latest
+          go install github.com/junegunn/fzf@latest
+          go install github.com/bazelbuild/buildtools/buildifier@latest
+          go install github.com/bazelbuild/buildtools/buildozer@latest
+          go install github.com/bazelbuild/bazelisk@latest
+          go install github.com/charmbracelet/vhs@latest
       - name: Add go tools
         run: |
           cp "$HOME"/go/bin/{yq,actionlint,age,age-keygen,bazelisk,buildifier,dive,fzf,shfmt,vhs}"${{ matrix.extension }}" "$GITHUB_WORKSPACE"/devenv/bin
@@ -293,24 +291,24 @@ jobs:
       - name: Rust tools
         run: |
           echo "$RUSTFLAGS"
-          cargo install lsd@"$LSD_VERSION" --locked
-          cargo install bottom@"$BOTTOM_VERSION" --locked
-          cargo install du-dust@"$DUST_VERSION" --locked
-          cargo install fd-find@"$FD_VERSION" --locked
-          cargo install ripgrep@"$RIPGREP_VERSION" --locked
-          cargo install uv@"$UV_VERSION" --locked
-          cargo install ruff@"$RUFF_VERSION" --locked
-          cargo install hyperfine@"$HYPERFINE_VERSION" --locked
-          cargo install bat@"$BAT_VERSION" --locked
-          cargo install sd@"$SD_VERSION" --locked
-          cargo install zoxide@"$ZOXIDE_VERSION" --locked
-          cargo install git-delta@"$DELTA_VERSION" --locked
-          cargo install stylua@"$STYLUA_VERSION" --locked
-          cargo install hexyl@"$HEXYL_VERSION" --locked
-          cargo install typos-cli@"$TYPOS_VERSION" --locked
-          cargo install just@"$JUST_VERSION" --locked
-          cargo install difftastic@"$DIFFTASTIC_VERSION" --locked
-          cargo install tokei@"$TOKEI_VERSION" --locked
+          cargo install lsd
+          cargo install bottom
+          cargo install du-dust
+          cargo install fd-find --locked
+          cargo install ripgrep
+          cargo install --git https://github.com/astral-sh/uv uv
+          cargo install --git https://github.com/astral-sh/ruff ruff
+          cargo install hyperfine
+          cargo install bat
+          cargo install sd
+          cargo install zoxide
+          cargo install git-delta
+          cargo install stylua
+          cargo install hexyl
+          cargo install typos-cli
+          cargo install just
+          cargo install difftastic
+          cargo install tokei
       - name: Add rust tools
         # cargo_tool_prefix and brace expansion are intentional.
         # shellcheck disable=SC2086
