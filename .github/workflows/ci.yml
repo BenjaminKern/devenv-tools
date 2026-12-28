@@ -181,8 +181,9 @@ jobs:
           go install filippo.io/age/cmd/...@latest
           go install mvdan.cc/sh/v3/cmd/shfmt@latest
           go install github.com/junegunn/fzf@latest
-          go install github.com/bazelbuild/buildtools/buildifier@latest
-          go install github.com/bazelbuild/buildtools/buildozer@latest
+          # buildtools moved to bazel-contrib (module path carries the major version)
+          go install github.com/bazel-contrib/buildtools/v10/buildifier@latest
+          go install github.com/bazel-contrib/buildtools/v10/buildozer@latest
           go install github.com/bazelbuild/bazelisk@latest
           go install github.com/charmbracelet/vhs@latest
       - name: Add go tools
