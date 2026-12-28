@@ -263,9 +263,21 @@ jobs:
       - name: Verify Zig
         run: |
           test "$(zig version)" = "$ZIG_VERSION"
+      # MSVC builds run in pwsh on Windows: git-bash puts msys coreutils
+      # (incl. a `link` binary) first on PATH, shadowing MSVC link.exe and
+      # breaking luajit's msvcbuild.bat and MSVC-based cmake/rustc builds.
       - name: Build neovim
+        if: ${{ matrix.os != 'windows-2022' }}
         # nvim_build_options is intentionally word-split into cmake arguments.
         # shellcheck disable=SC2086
+        run: |
+          cmake -S neovim-src/cmake.deps -B neovim-src/.deps -DCMAKE_BUILD_TYPE=Release ${{ matrix.nvim_build_options }}
+          cmake --build neovim-src/.deps
+          cmake -S neovim-src -Bbuild-neovim -DCMAKE_BUILD_TYPE=Release ${{ matrix.nvim_build_options }}
+          cmake --build build-neovim --target package
+      - name: Build neovim
+        if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
         run: |
           cmake -S neovim-src/cmake.deps -B neovim-src/.deps -DCMAKE_BUILD_TYPE=Release ${{ matrix.nvim_build_options }}
           cmake --build neovim-src/.deps
@@ -290,8 +302,31 @@ jobs:
             echo "CXX=clang++"
           } >> "$GITHUB_ENV"
       - name: Rust tools
+        if: ${{ matrix.os != 'windows-2022' }}
         run: |
           echo "$RUSTFLAGS"
+          cargo install lsd
+          cargo install bottom
+          cargo install du-dust
+          cargo install fd-find --locked
+          cargo install ripgrep
+          cargo install --git https://github.com/astral-sh/uv uv
+          cargo install --git https://github.com/astral-sh/ruff ruff
+          cargo install hyperfine
+          cargo install bat
+          cargo install sd
+          cargo install zoxide
+          cargo install git-delta
+          cargo install stylua
+          cargo install hexyl
+          cargo install typos-cli
+          cargo install just
+          cargo install difftastic
+          cargo install tokei
+      - name: Rust tools
+        if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
+        run: |
           cargo install lsd
           cargo install bottom
           cargo install du-dust
@@ -320,11 +355,23 @@ jobs:
         run: |
           cp ${{ matrix.cargo_tool_prefix }}/bin/ruff "$GITHUB_WORKSPACE"/devenv/bin
       - name: Clang tools/lldb configure
+        if: ${{ matrix.os != 'windows-2022' }}
         # llvm_build_options is intentionally word-split into cmake arguments.
         # shellcheck disable=SC2086
         run: |
           cmake -Bbuild-clangd -S llvm-src/llvm "-DLLVM_ENABLE_PROJECTS=clang;lldb;clang-tools-extra" -GNinja -DCMAKE_BUILD_TYPE=Release -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LIBXML2=OFF -DLLDB_ENABLE_PYTHON=OFF "-DLLVM_TARGETS_TO_BUILD=X8;AArch64;ARM" ${{ matrix.llvm_build_options }}
+      - name: Clang tools/lldb configure
+        if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
+        run: |
+          cmake -Bbuild-clangd -S llvm-src/llvm "-DLLVM_ENABLE_PROJECTS=clang;lldb;clang-tools-extra" -GNinja -DCMAKE_BUILD_TYPE=Release -DLLDB_INCLUDE_TESTS=OFF -DLLDB_ENABLE_LIBEDIT=OFF -DLLDB_ENABLE_CURSES=OFF -DLLDB_ENABLE_LIBXML2=OFF -DLLDB_ENABLE_PYTHON=OFF "-DLLVM_TARGETS_TO_BUILD=X8;AArch64;ARM" ${{ matrix.llvm_build_options }}
       - name: Clang tools/lldb build
+        if: ${{ matrix.os != 'windows-2022' }}
+        run: |
+          cmake --build build-clangd --target clang-tidy clangd clang-format clangd-indexer clang-doc lldb lldb-dap lldb-server
+      - name: Clang tools/lldb build
+        if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
         run: |
           cmake --build build-clangd --target clang-tidy clangd clang-format clangd-indexer clang-doc lldb lldb-dap lldb-server
       - name: Add clang tools/lldb
