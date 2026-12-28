@@ -56,8 +56,8 @@ Visual Studio is optional on Windows: the portable tools run without it, and the
 | `devenv_tools_common.sh` | Shared aliases/functions (`ff`, `ffe`, `gv`, aliases) |
 | `devenv_tools.bat` | Windows session setup (PATH, doskey macros, clink) |
 | `gitconfig` | Shared Git configuration |
-| `.github/workflows/ci.yml` | Manual-only CI: lint → build (4 platforms) → smoke → release |
+| `.github/workflows/ci.yml` | Manual-only CI: lint → build (4 platforms) → release |
 
 ## CI
 
-The workflow is triggered manually (`gh workflow run CI` or the Actions tab). It runs fast lint checks (shellcheck, shfmt, actionlint, `bash -n`, `zsh -n`), builds the tool bundle for all four platforms, smoke-tests the artifacts, and updates the rolling `latest` release. All build inputs are pinned in [`tools.env`](tools.env); bump a version there and open a PR.
+The workflow is triggered manually (`gh workflow run CI` or the Actions tab). It runs fast lint checks (shellcheck, shfmt, actionlint, `bash -n`, `zsh -n`), builds the tool bundle for all four platforms, verifies the artifact archives, and updates the rolling `latest` release. All build inputs are pinned in [`tools.env`](tools.env); bump a version there and open a PR.
