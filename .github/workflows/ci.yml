@@ -96,6 +96,12 @@ jobs:
       image: ${{ matrix.image }}
     defaults:
       run:
+        # INVARIANT: steps that invoke the MSVC toolchain (cl, link, rustc's
+        # linker, MSVC-targeting cmake/ninja, zig's link) MUST run in pwsh on
+        # Windows via a step-level `if: matrix.os == 'windows-2022'` split.
+        # git-bash puts msys coreutils (which include a `link` binary) first
+        # on PATH and shadows MSVC tools. See the "Verify MSVC toolchain"
+        # step, which enforces this at runtime.
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,6 +260,24 @@ jobs:
         if: ${{ matrix.os == 'windows-2022' }}
         shell: pwsh
         run: .\.github\scripts\env.ps1
+      - name: Verify MSVC toolchain resolution (Windows)
+        # Tripwire: fail fast if the build tools do not resolve to MSVC /
+        # the intended toolchain (e.g. msys-flavored coreutils shadowing
+        # link.exe), instead of producing msys-flavored artifacts late.
+        if: ${{ matrix.os == 'windows-2022' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in 'cl', 'link', 'cmake', 'ninja', 'cargo', 'go', 'zig') {
+            $cmd = Get-Command $tool -ErrorAction Stop
+            Write-Host "$tool -> $($cmd.Source)"
+          }
+          foreach ($tool in 'cl', 'link') {
+            $path = (Get-Command $tool).Source
+            if ($path -notmatch 'VC\\Tools\\MSVC') {
+              throw "$tool must resolve under VC\Tools\MSVC on Windows, got: $path"
+            }
+          }
       # Neovim origin/HEAD builds bundled libghostty-vt with Zig.
       # Keep ZIG_VERSION in tools.env in sync with minimum_zig_version in build.zig.zon.
       - name: Install Zig
