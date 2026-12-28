@@ -35,9 +35,9 @@ jobs:
           curl -fsSL --retry 3 -o /usr/local/bin/shfmt \
             "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
           chmod +x /usr/local/bin/shfmt
-          curl -fsSL --retry 3 -o /tmp/actionlint.tar.xz \
-            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.xz"
-          tar xfJ /tmp/actionlint.tar.xz -C /tmp actionlint
+          curl -fsSL --retry 3 -o /tmp/actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz"
+          tar xfz /tmp/actionlint.tar.gz -C /tmp actionlint
           mv /tmp/actionlint /usr/local/bin/actionlint
       - name: bash -n
         run: bash -n get_devenv_tools.sh posix/build_git.sh posix/serve_llama.sh devenv_tools.bash devenv_tools_common.sh
@@ -146,7 +146,7 @@ jobs:
           fetch_license https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-APACHE bat/LICENSE-APACHE
           fetch_license https://raw.githubusercontent.com/sharkdp/bat/refs/heads/master/LICENSE-MIT bat/LICENSE-MIT
           fetch_license https://raw.githubusercontent.com/chmln/sd/refs/heads/master/LICENSE sd/LICENSE
-          fetch_license https://raw.githubusercontent.com/lsd-rs/lsd/refs/heads/master/LICENSE lsd/LICENSE
+          fetch_license https://raw.githubusercontent.com/lsd-rs/lsd/refs/heads/main/LICENSE lsd/LICENSE
           fetch_license https://raw.githubusercontent.com/ajeetdsouza/zoxide/refs/heads/main/LICENSE zoxide/LICENSE
           fetch_license https://raw.githubusercontent.com/dandavison/delta/refs/heads/main/LICENSE delta/LICENSE
           fetch_license https://raw.githubusercontent.com/watchexec/watchexec/refs/heads/main/LICENSE watchexec/LICENSE
@@ -164,7 +164,7 @@ jobs:
           fetch_license https://raw.githubusercontent.com/chrisant996/clink/refs/heads/master/LICENSE clink/LICENSE
           fetch_license https://raw.githubusercontent.com/oven-sh/bun/refs/heads/main/LICENSE.md bun/LICENSE.md
           fetch_license https://raw.githubusercontent.com/earendil-works/pi/refs/heads/main/LICENSE pi/LICENSE
-          fetch_license https://raw.githubusercontent.com/git-for-windows/git/refs/heads/main/COPYING.GPL-2.0 mingit/COPYING.GPL-2.0
+          fetch_license https://raw.githubusercontent.com/git-for-windows/git/refs/heads/main/COPYING mingit/COPYING
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ !matrix.image }}
         with:
@@ -181,10 +181,12 @@ jobs:
           go install filippo.io/age/cmd/...@"$AGE_VERSION"
           go install mvdan.cc/sh/v3/cmd/shfmt@"$SHFMT_VERSION"
           go install github.com/junegunn/fzf@"$FZF_VERSION"
-          go install github.com/bazelbuild/buildtools/buildifier@"$BUILDTOOLS_VERSION"
-          go install github.com/bazelbuild/buildtools/buildozer@"$BUILDTOOLS_VERSION"
+          # buildtools' module path carries the major version (github.com/bazelbuild/buildtools/v10)
+          go install github.com/bazelbuild/buildtools/v10/buildifier@"$BUILDTOOLS_VERSION"
+          go install github.com/bazelbuild/buildtools/v10/buildozer@"$BUILDTOOLS_VERSION"
           go install github.com/bazelbuild/bazelisk@"$BAZELISK_VERSION"
-          go install github.com/charmbracelet/vhs@"$VHS_VERSION"
+          # vhs v2 moved its module path to charm.land/vhs/v2
+          go install charm.land/vhs/v2@"$VHS_VERSION"
       - name: Add go tools
         run: |
           cp "$HOME"/go/bin/{yq,actionlint,age,age-keygen,bazelisk,buildifier,dive,fzf,shfmt,vhs}"${{ matrix.extension }}" "$GITHUB_WORKSPACE"/devenv/bin
