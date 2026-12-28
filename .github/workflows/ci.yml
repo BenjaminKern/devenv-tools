@@ -260,10 +260,20 @@ jobs:
         if: ${{ matrix.os == 'windows-2022' }}
         shell: pwsh
         run: .\.github\scripts\env.ps1
+      # Neovim origin/HEAD builds bundled libghostty-vt with Zig.
+      # Keep ZIG_VERSION in tools.env in sync with minimum_zig_version in build.zig.zon.
+      - name: Install Zig
+        uses: xyzzylabs/setup-zig@4bad1a72fe291648b03d4c09da3647ebd408641c # v1.0.9
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Verify Zig
+        run: |
+          test "$(zig version)" = "$ZIG_VERSION"
       - name: Verify MSVC toolchain resolution (Windows)
-        # Tripwire: fail fast if the build tools do not resolve to MSVC /
-        # the intended toolchain (e.g. msys-flavored coreutils shadowing
+        # Tripwire: fail fast if the build tools do not resolve to the
+        # intended toolchain (e.g. msys-flavored coreutils shadowing
         # link.exe), instead of producing msys-flavored artifacts late.
+        # Runs after all tools (incl. zig) are on PATH, before any build.
         if: ${{ matrix.os == 'windows-2022' }}
         shell: pwsh
         run: |
@@ -278,15 +288,6 @@ jobs:
               throw "$tool must resolve under VC\Tools\MSVC on Windows, got: $path"
             }
           }
-      # Neovim origin/HEAD builds bundled libghostty-vt with Zig.
-      # Keep ZIG_VERSION in tools.env in sync with minimum_zig_version in build.zig.zon.
-      - name: Install Zig
-        uses: xyzzylabs/setup-zig@4bad1a72fe291648b03d4c09da3647ebd408641c # v1.0.9
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - name: Verify Zig
-        run: |
-          test "$(zig version)" = "$ZIG_VERSION"
       # MSVC builds run in pwsh on Windows: git-bash puts msys coreutils
       # (incl. a `link` binary) first on PATH, shadowing MSVC link.exe and
       # breaking luajit's msvcbuild.bat and MSVC-based cmake/rustc builds.
